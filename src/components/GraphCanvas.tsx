@@ -568,6 +568,35 @@ export const GraphCanvas = forwardRef<GraphCanvasRef>((props, ref) => {
     );
   }, [setNodes]);
 
+  const deleteNode = useCallback((nodeId: string) => {
+    // Collect all descendant IDs recursively
+    const getDescendantIds = (id: string): string[] => {
+      const node = nodes.find(n => n.id === id);
+      if (!node || !node.data.children || node.data.children.length === 0) return [];
+      const directChildren = node.data.children as string[];
+      const allDescendants: string[] = [...directChildren];
+      directChildren.forEach(childId => {
+        allDescendants.push(...getDescendantIds(childId));
+      });
+      return allDescendants;
+    };
+
+    const idsToDelete = new Set([nodeId, ...getDescendantIds(nodeId)]);
+
+    setNodes((nds) => {
+      // Remove deleted node from any parent's children list
+      const cleanedNodes = nds.map((node) => {
+        const children = (node.data.children || []).filter((id: string) => !idsToDelete.has(id));
+        return { ...node, data: { ...node.data, children } };
+      });
+      return cleanedNodes.filter(n => !idsToDelete.has(n.id));
+    });
+
+    setEdges((eds) => eds.filter(e => !idsToDelete.has(e.source) && !idsToDelete.has(e.target)));
+    setSelectedNode(null);
+    toast.success('Node deleted');
+  }, [setNodes, setEdges, nodes]);
+
   const exportToJSON = useCallback(() => {
     const graphData = {
       nodes: nodes.map(node => ({
