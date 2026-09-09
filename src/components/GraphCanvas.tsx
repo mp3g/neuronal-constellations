@@ -908,10 +908,10 @@ export const GraphCanvas = forwardRef<GraphCanvasRef>((props, ref) => {
           </div>
           <div className="pt-2 border-t border-border flex justify-center">
             <Button
-              variant="destructive"
+              variant="outline"
               size={isMobile ? "default" : "sm"}
               onClick={() => deleteNode(selectedNode.id)}
-              className="w-1/2"
+              className="w-1/2 hover:bg-destructive hover:text-destructive-foreground hover:border-destructive"
             >
               <Trash2 className="w-4 h-4 mr-2" />
               Delete Node
