@@ -1,7 +1,7 @@
 import { useRef } from "react";
 import { GraphCanvas, GraphCanvasRef } from "@/components/GraphCanvas";
 import { Button } from "@/components/ui/button";
-import { Download, Upload, FileJson, Image } from "lucide-react";
+import { Download, Upload, FileJson, FileText, Image } from "lucide-react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -45,6 +45,10 @@ const Index = () => {
               <DropdownMenuItem onClick={() => graphRef.current?.exportToPNG()}>
                 <Image className="w-4 h-4 mr-2" />
                 Export as PNG
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => graphRef.current?.exportToMarkdown()}>
+                <FileText className="w-4 h-4 mr-2" />
+                Export as md
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>

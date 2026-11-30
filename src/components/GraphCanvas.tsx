@@ -22,6 +22,7 @@ import { toast } from 'sonner';
 import { X, Plus, ChevronDown, ChevronRight, Lock, Unlock, Undo, Redo, ArrowUpToLine, ArrowDownToLine, Trash2 } from 'lucide-react';
 import { Button } from './ui/button';
 import { useIsMobile } from '@/hooks/use-mobile';
+import { graphToMermaidMarkdown } from '@/lib/mermaidExport';
 
 const nodeTypes: NodeTypes = {
   custom: CustomNode,
@@ -65,6 +66,7 @@ export interface GraphCanvasRef {
   exportToJSON: () => void;
   importFromJSON: () => void;
   exportToPNG: () => void;
+  exportToMarkdown: () => void;
 }
 
 export const GraphCanvas = forwardRef<GraphCanvasRef>((props, ref) => {
@@ -621,6 +623,19 @@ export const GraphCanvas = forwardRef<GraphCanvasRef>((props, ref) => {
     toast.success('Graph exported to JSON');
   }, [nodes, edges]);
 
+  const exportToMarkdown = useCallback(() => {
+    const markdown = graphToMermaidMarkdown(nodes, edges);
+    const url = URL.createObjectURL(new Blob([markdown], { type: 'text/markdown;charset=utf-8' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'graph-export.md';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toast.success('Graph exported as Markdown');
+  }, [nodes, edges]);
+
   const importFromJSON = useCallback(() => {
     const input = document.createElement('input');
     input.type = 'file';
@@ -727,6 +742,7 @@ export const GraphCanvas = forwardRef<GraphCanvasRef>((props, ref) => {
     exportToJSON,
     importFromJSON,
     exportToPNG,
+    exportToMarkdown,
   }));
 
   return (
