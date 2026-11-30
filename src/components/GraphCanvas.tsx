@@ -23,6 +23,7 @@ import { X, Plus, ChevronDown, ChevronRight, Lock, Unlock, Undo, Redo, ArrowUpTo
 import { Button } from './ui/button';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { graphToMermaidMarkdown } from '@/lib/mermaidExport';
+import { markdownToGraph } from '@/lib/mermaidImport';
 
 const nodeTypes: NodeTypes = {
   custom: CustomNode,
@@ -65,6 +66,7 @@ const initialEdges: Edge[] = [
 export interface GraphCanvasRef {
   exportToJSON: () => void;
   importFromJSON: () => void;
+  importFromFile: () => void;
   exportToPNG: () => void;
   exportToMarkdown: () => void;
 }
@@ -75,6 +77,7 @@ export const GraphCanvas = forwardRef<GraphCanvasRef>((props, ref) => {
   const [selectedNode, setSelectedNode] = useState<Node | null>(null);
   const [allExpanded, setAllExpanded] = useState(true);
   const [isInteractive, setIsInteractive] = useState(true);
+  const importing = useRef(false);
   const isMobile = useIsMobile();
 
   // History management for undo/redo
@@ -688,6 +691,50 @@ export const GraphCanvas = forwardRef<GraphCanvasRef>((props, ref) => {
     input.click();
   }, [setNodes, setEdges]);
 
+  const importFromFile = useCallback(() => {
+    if (importing.current) return;
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = '.json,.md,.markdown';
+    input.onchange = async () => {
+      const file = input.files?.[0];
+      if (!file || importing.current) return;
+      importing.current = true;
+      const notification = toast.loading('Importing graph…');
+      try {
+        const text = await file.text();
+        if (/\.(?:md|markdown)$/i.test(file.name)) {
+          const graph = await markdownToGraph(text);
+          setNodes(graph.nodes);
+          setEdges(graph.edges);
+          setSelectedNode(null);
+          setAllExpanded(true);
+          toast.success(`Imported ${graph.diagramCount} Mermaid diagram${graph.diagramCount === 1 ? '' : 's'}`, { id: notification });
+        } else if (/\.json$/i.test(file.name)) {
+          const graph = JSON.parse(text);
+          const importedNodes: Node[] = graph.nodes.map((node: any) => ({
+            id: node.id, type: 'custom', position: node.position,
+            data: { label: node.label, color: node.color, parentId: node.parentId, children: node.children || [], isExpanded: node.isExpanded ?? true },
+            zIndex: node.zIndex ?? 0,
+            style: { width: node.width || 150, height: node.height || 80, zIndex: node.zIndex ?? 0 },
+          }));
+          const importedEdges: Edge[] = graph.edges.map((edge: any) => ({ id: edge.id, source: edge.source, target: edge.target, animated: edge.animated ?? true, type: 'floating' }));
+          setNodes(importedNodes);
+          setEdges(importedEdges);
+          setSelectedNode(null);
+          toast.success('Graph imported successfully', { id: notification });
+        } else {
+          throw new Error('Choose a JSON or Markdown file.');
+        }
+      } catch (error) {
+        toast.error(/\.json$/i.test(file.name) ? 'Failed to import graph. Invalid JSON format.' : error instanceof Error ? error.message : 'Failed to import Markdown.', { id: notification });
+      } finally {
+        importing.current = false;
+      }
+    };
+    input.click();
+  }, [setNodes, setEdges]);
+
   const exportToPNG = useCallback(() => {
     const nodesBounds = getRectOfNodes(nodes);
     const padding = 100;
@@ -741,6 +788,7 @@ export const GraphCanvas = forwardRef<GraphCanvasRef>((props, ref) => {
   useImperativeHandle(ref, () => ({
     exportToJSON,
     importFromJSON,
+    importFromFile,
     exportToPNG,
     exportToMarkdown,
   }));

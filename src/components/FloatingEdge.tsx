@@ -1,8 +1,8 @@
 import { useCallback } from 'react';
-import { useStore, getBezierPath, EdgeProps } from 'reactflow';
+import { useStore, getBezierPath, EdgeProps, EdgeLabelRenderer } from 'reactflow';
 import { getEdgeParams } from '@/lib/edgeUtils';
 
-function FloatingEdge({ id, source, target, markerEnd, style }: EdgeProps) {
+function FloatingEdge({ id, source, target, markerEnd, style, label }: EdgeProps) {
   const sourceNode = useStore(useCallback((store) => store.nodeInternals.get(source), [source]));
   const targetNode = useStore(useCallback((store) => store.nodeInternals.get(target), [target]));
 
@@ -12,7 +12,7 @@ function FloatingEdge({ id, source, target, markerEnd, style }: EdgeProps) {
 
   const { sx, sy, tx, ty, sourcePos, targetPos } = getEdgeParams(sourceNode, targetNode);
 
-  const [edgePath] = getBezierPath({
+  const [edgePath, labelX, labelY] = getBezierPath({
     sourceX: sx,
     sourceY: sy,
     sourcePosition: sourcePos,
@@ -22,6 +22,7 @@ function FloatingEdge({ id, source, target, markerEnd, style }: EdgeProps) {
   });
 
   return (
+    <>
     <path
       id={id}
       className="react-flow__edge-path"
@@ -29,6 +30,14 @@ function FloatingEdge({ id, source, target, markerEnd, style }: EdgeProps) {
       markerEnd={markerEnd}
       style={style}
     />
+    {label && (
+      <EdgeLabelRenderer>
+        <div className="nodrag nopan absolute rounded px-2 py-1 text-xs text-foreground bg-background" style={{ transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)` }}>
+          {label}
+        </div>
+      </EdgeLabelRenderer>
+    )}
+    </>
   );
 }
 

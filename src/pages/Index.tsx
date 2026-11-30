@@ -25,7 +25,7 @@ const Index = () => {
           <Button
             variant="outline"
             size="sm"
-            onClick={() => graphRef.current?.importFromJSON()}
+            onClick={() => graphRef.current?.importFromFile()}
           >
             <Upload className="w-4 h-4 mr-2" />
             Import

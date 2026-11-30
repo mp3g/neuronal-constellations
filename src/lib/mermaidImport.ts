@@ -1,0 +1,130 @@
+import type { Edge, Node } from 'reactflow';
+
+export interface FlowVertex {
+  id: string;
+  text?: string;
+  styles?: string[];
+  classes?: string[];
+}
+
+export interface FlowEdge {
+  start: string;
+  end: string;
+  text?: string;
+  type?: string;
+  stroke?: string;
+}
+
+interface FlowDatabase {
+  getVertices: () => Map<string, FlowVertex>;
+  getEdges: () => FlowEdge[];
+  getClasses: () => Map<string, { styles?: string[] }>;
+}
+
+/** Read fenced Mermaid blocks, ignoring prose and other fenced languages. */
+export function extractMermaidDiagrams(markdown: string): string[] {
+  const diagrams: string[] = [];
+  let fence: { marker: string; length: number; mermaid: boolean } | undefined;
+  let lines: string[] = [];
+  for (const line of markdown.replace(/^\uFEFF/, '').split(/\r?\n/)) {
+    if (!fence) {
+      const match = /^ {0,3}(`{3,}|~{3,})\s*([^\s]*)[^\r\n]*$/.exec(line);
+      if (match) {
+        fence = { marker: match[1][0], length: match[1].length, mermaid: match[2].toLowerCase() === 'mermaid' };
+        lines = [];
+      }
+    } else {
+      const close = /^ {0,3}(`{3,}|~{3,})\s*$/.exec(line);
+      if (close && close[1][0] === fence.marker && close[1].length >= fence.length) {
+        if (fence.mermaid && lines.join('\n').trim()) diagrams.push(lines.join('\n'));
+        fence = undefined;
+      } else if (fence.mermaid) {
+        lines.push(line);
+      }
+    }
+  }
+  if (fence?.mermaid) throw new Error('A Mermaid code block is missing its closing fence.');
+  if (!diagrams.length) throw new Error('No Mermaid diagrams found. Use a fenced mermaid code block.');
+  return diagrams;
+}
+
+function decodeLabel(text: string): string {
+  // Mermaid replaces its #entity; syntax with internal placeholders while parsing.
+  const html = text.replace(/ﬂ°(\d+)¶ß/g, '&#$1;').replace(/ﬂ°([^¶]+)¶ß/g, '&$1;')
+    .replace(/#(\d+);/g, '&#$1;').replace(/<br\s*\/?\s*>/gi, '\n');
+  const template = document.createElement('template');
+  template.innerHTML = html;
+  return template.content.textContent ?? '';
+}
+
+function readColor(styles: string[]): string | undefined {
+  const fill = styles.filter((style) => /^fill\s*:/i.test(style)).at(-1)?.split(':').slice(1).join(':').trim();
+  if (!fill || !CSS.supports('color', fill) || /^(?:var\(|inherit|initial|unset|currentcolor)/i.test(fill)) return undefined;
+  const context = document.createElement('canvas').getContext('2d');
+  if (!context) return undefined;
+  context.fillStyle = fill;
+  const normalized = context.fillStyle;
+  return /^#[\da-f]{6}$/i.test(normalized) ? normalized : undefined;
+}
+
+/** Keep all graph links; derive a safe single-parent hierarchy without cycles. */
+export function assignImportedHierarchy(nodes: Node[], edges: Edge[]): void {
+  const byId = new Map(nodes.map((node) => [node.id, node]));
+  for (const edge of edges) {
+    const source = byId.get(edge.source);
+    const target = byId.get(edge.target);
+    if (!source || !target || source === target || target.data.parentId) continue;
+    let ancestor: Node | undefined = source;
+    const visited = new Set<string>();
+    while (ancestor && ancestor !== target && !visited.has(ancestor.id)) {
+      visited.add(ancestor.id);
+      ancestor = byId.get(ancestor.data.parentId);
+    }
+    if (ancestor) continue;
+    target.data.parentId = source.id;
+    source.data.children.push(target.id);
+  }
+}
+
+export async function markdownToGraph(markdown: string): Promise<{ nodes: Node[]; edges: Edge[]; diagramCount: number }> {
+  const blocks = extractMermaidDiagrams(markdown);
+  const { default: mermaid } = await import('mermaid');
+  mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', flowchart: { htmlLabels: false } });
+  const nodes: Node[] = [];
+  const edges: Edge[] = [];
+  for (const [index, block] of blocks.entries()) {
+    let diagram;
+    try {
+      diagram = await mermaid.mermaidAPI.getDiagramFromText(block);
+    } catch {
+      throw new Error(`Mermaid diagram ${index + 1} has invalid syntax. The current graph was not changed.`);
+    }
+    if (!diagram.type.startsWith('flowchart')) {
+      throw new Error(`Diagram ${index + 1} is not a flowchart. Only Mermaid graph and flowchart diagrams can be imported.`);
+    }
+    const db = diagram.db as unknown as FlowDatabase;
+    const classes = db.getClasses();
+    const nodeId = (id: string) => `md${index}-${id}`;
+    db.getVertices().forEach((vertex) => {
+      const styles = [...(vertex.classes ?? []).flatMap((name) => classes.get(name)?.styles ?? []), ...(vertex.styles ?? [])];
+      nodes.push({
+        id: nodeId(vertex.id), type: 'custom',
+        // Markdown has no canvas coordinates. Use the same initial placement as new nodes;
+        // users retain manual positioning, with no graph layout algorithm applied.
+        position: { x: Math.random() * 400 + 100, y: Math.random() * 400 + 100 },
+        data: { label: decodeLabel(vertex.text ?? vertex.id), color: readColor(styles), children: [], isExpanded: true },
+        style: { width: 150, height: 80 },
+      });
+    });
+    const ids = new Set(nodes.map((node) => node.id));
+    db.getEdges().forEach((edge) => {
+      const source = nodeId(edge.start);
+      const target = nodeId(edge.end);
+      if (edge.stroke === 'invisible' || !ids.has(source) || !ids.has(target)) return;
+      edges.push({ id: `md-edge-${edges.length}`, source, target, label: decodeLabel(edge.text ?? ''), type: 'floating', animated: true });
+    });
+  }
+  if (!nodes.length) throw new Error('The Mermaid diagrams contain no nodes.');
+  assignImportedHierarchy(nodes, edges);
+  return { nodes, edges, diagramCount: blocks.length };
+}
