@@ -4,6 +4,17 @@ import assert from 'node:assert/strict';
 import { graphToMermaidMarkdown } from './mermaidExport';
 
 describe('Mermaid Markdown export', () => {
+  test('exports empty labels with a space instead of empty quotes', () => {
+    const output = graphToMermaidMarkdown([
+      { id: 'empty', data: { label: '' } },
+      { id: 'missing', data: {} },
+      { id: 'null', data: { label: null } },
+      { id: 'existing-spaces', data: { label: '  ' } },
+      { id: 'named', data: { label: 'MAR' } },
+    ], []);
+    assert.equal(output, '```mermaid\nflowchart TD\n  n0[" "]\n  n1[" "]\n  n2[" "]\n  n3["  "]\n  n4["MAR"]\n```\n');
+  });
+
   test('exports the initial graph as a fenced Mermaid definition', () => {
     const nodes = ['MAR', 'AER', 'TERRA'].map((label, index) => ({ id: String(index + 1), data: { label } }));
     const output = graphToMermaidMarkdown(nodes, [

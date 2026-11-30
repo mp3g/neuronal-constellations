@@ -12,7 +12,7 @@ interface MermaidEdge {
 function escapeLabel(value: unknown): string {
   return String(value ?? '').replace(/[&"<>#`\[\]{}\\\r\n]/g, (character) =>
     character === '\r' ? '' : character === '\n' ? '<br/>' : `#${character.charCodeAt(0)};`,
-  );
+  ) || ' ';
 }
 
 /** Export the complete graph, including collapsed and disconnected nodes. */
