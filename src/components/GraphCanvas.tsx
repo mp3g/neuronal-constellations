@@ -13,6 +13,7 @@ import ReactFlow, {
   ControlButton,
   getRectOfNodes,
   getTransformForBounds,
+  ReactFlowInstance,
 } from 'reactflow';
 import { toPng } from 'html-to-image';
 import 'reactflow/dist/style.css';
@@ -78,6 +79,8 @@ export const GraphCanvas = forwardRef<GraphCanvasRef>((props, ref) => {
   const [allExpanded, setAllExpanded] = useState(true);
   const [isInteractive, setIsInteractive] = useState(true);
   const importing = useRef(false);
+  const reactFlowInstance = useRef<ReactFlowInstance | null>(null);
+  const fitAfterImport = useRef(false);
   const isMobile = useIsMobile();
 
   // History management for undo/redo
@@ -116,6 +119,14 @@ export const GraphCanvas = forwardRef<GraphCanvasRef>((props, ref) => {
   useEffect(() => {
     saveToHistory(nodes, edges);
   }, [nodes, edges, saveToHistory]);
+
+  useEffect(() => {
+    if (!fitAfterImport.current) return;
+    fitAfterImport.current = false;
+    setTimeout(() => {
+      reactFlowInstance.current?.fitView({ padding: 0.1, duration: 300 });
+    }, 100);
+  }, [nodes]);
 
   // Undo function
   const handleUndo = useCallback(() => {
@@ -705,6 +716,7 @@ export const GraphCanvas = forwardRef<GraphCanvasRef>((props, ref) => {
         const text = await file.text();
         if (/\.(?:md|markdown)$/i.test(file.name)) {
           const graph = await markdownToGraph(text);
+          fitAfterImport.current = true;
           setNodes(graph.nodes);
           setEdges(graph.edges);
           setSelectedNode(null);
@@ -810,6 +822,7 @@ export const GraphCanvas = forwardRef<GraphCanvasRef>((props, ref) => {
         multiSelectionKeyCode="Shift"
         deleteKeyCode="Delete"
         fitView
+        onInit={(instance) => { reactFlowInstance.current = instance; }}
         minZoom={0.1}
         maxZoom={4}
         className="bg-[hsl(var(--graph-background))]"

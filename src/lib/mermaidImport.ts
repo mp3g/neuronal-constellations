@@ -95,6 +95,41 @@ export function assignImportedHierarchy(nodes: Node[], edges: Edge[]): void {
   }
 }
 
+interface ImportedPlacementOptions {
+  startX?: number;
+  startY?: number;
+  maxRowWidth?: number;
+  gap?: number;
+}
+
+function numericSize(value: number | string | null | undefined, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : fallback;
+}
+
+/** Give coordinate-less imports deterministic, non-overlapping starting positions. */
+export function positionImportedNodes(nodes: Node[], options: ImportedPlacementOptions = {}): Node[] {
+  const { startX = 100, startY = 100, maxRowWidth = 1000, gap = 40 } = options;
+  let nextX = startX;
+  let nextY = startY;
+  let rowHeight = 0;
+
+  return nodes.map((node) => {
+    const width = numericSize(node.style?.width ?? node.width, 150);
+    const height = numericSize(node.style?.height ?? node.height, 80);
+
+    if (nextX > startX && nextX + width > startX + maxRowWidth) {
+      nextX = startX;
+      nextY += rowHeight + gap;
+      rowHeight = 0;
+    }
+
+    const positioned = { ...node, position: { x: nextX, y: nextY } };
+    nextX += width + gap;
+    rowHeight = Math.max(rowHeight, height);
+    return positioned;
+  });
+}
+
 export async function markdownToGraph(markdown: string): Promise<{ nodes: Node[]; edges: Edge[]; diagramCount: number }> {
   const blocks = extractMermaidDiagrams(markdown);
   const { default: mermaid } = await import('mermaid');
@@ -118,9 +153,8 @@ export async function markdownToGraph(markdown: string): Promise<{ nodes: Node[]
       const styles = [...(vertex.classes ?? []).flatMap((name) => classes.get(name)?.styles ?? []), ...(vertex.styles ?? [])];
       nodes.push({
         id: nodeId(vertex.id), type: 'custom',
-        // Markdown has no canvas coordinates. Use the same initial placement as new nodes;
-        // users retain manual positioning, with no graph layout algorithm applied.
-        position: { x: Math.random() * 400 + 100, y: Math.random() * 400 + 100 },
+        // Mermaid supplies no coordinates; collision-free placement is applied after parsing.
+        position: { x: 0, y: 0 },
         data: { label: decodeLabel(vertex.text ?? vertex.id), color: readColor(styles), children: [], isExpanded: true },
         style: { width: 150, height: 80 },
       });
@@ -135,5 +169,5 @@ export async function markdownToGraph(markdown: string): Promise<{ nodes: Node[]
   }
   if (!nodes.length) throw new Error('The Mermaid diagrams contain no nodes.');
   assignImportedHierarchy(nodes, edges);
-  return { nodes, edges, diagramCount: blocks.length };
+  return { nodes: positionImportedNodes(nodes), edges, diagramCount: blocks.length };
 }

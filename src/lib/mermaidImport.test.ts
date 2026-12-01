@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { extractMermaidDiagrams, assignImportedHierarchy, normalizeMermaidEntities } from './mermaidImport';
+import { extractMermaidDiagrams, assignImportedHierarchy, normalizeMermaidEntities, positionImportedNodes } from './mermaidImport';
 import type { Node } from 'reactflow';
 
 describe('Mermaid Markdown import', () => {
@@ -38,5 +38,45 @@ describe('Mermaid Markdown import', () => {
     assert.equal(nodes[1].data.parentId, 'A');
     assert.equal(nodes[2].data.parentId, 'B');
     assert.equal(edges.length, 5);
+  });
+  test('uses the previous position and node size to space imported nodes', () => {
+    const nodes: Node[] = [
+      { id: 'A', position: { x: 0, y: 0 }, data: {}, style: { width: 150, height: 80 } },
+      { id: 'B', position: { x: 0, y: 0 }, data: {}, style: { width: 200, height: 100 } },
+    ];
+    const positioned = positionImportedNodes(nodes, { maxRowWidth: 500 });
+    assert.deepEqual(positioned.map((node) => node.position), [{ x: 100, y: 100 }, { x: 290, y: 100 }]);
+    assert.deepEqual(nodes[0].position, { x: 0, y: 0 });
+  });
+  test('wraps to a new row using the previous row height and gap', () => {
+    const nodes: Node[] = [
+      { id: 'A', position: { x: 0, y: 0 }, data: {}, style: { width: 150, height: 80 } },
+      { id: 'B', position: { x: 0, y: 0 }, data: {}, style: { width: 200, height: 100 } },
+      { id: 'C', position: { x: 0, y: 0 }, data: {}, style: { width: 150, height: 80 } },
+    ];
+    const positioned = positionImportedNodes(nodes, { maxRowWidth: 400 });
+    assert.deepEqual(positioned.map((node) => node.position), [{ x: 100, y: 100 }, { x: 290, y: 100 }, { x: 100, y: 240 }]);
+  });
+  test('keeps every node in a large import separated by the configured gap', () => {
+    const nodes: Node[] = Array.from({ length: 60 }, (_, index) => ({
+      id: String(index), position: { x: 0, y: 0 }, data: {},
+      style: { width: 150 + index % 3 * 25, height: 80 + index % 4 * 10 },
+    }));
+    const positioned = positionImportedNodes(nodes, { maxRowWidth: 700, gap: 40 });
+    for (let left = 0; left < positioned.length; left++) {
+      for (let right = left + 1; right < positioned.length; right++) {
+        const a = positioned[left];
+        const b = positioned[right];
+        const aWidth = a.style!.width as number;
+        const aHeight = a.style!.height as number;
+        const bWidth = b.style!.width as number;
+        const bHeight = b.style!.height as number;
+        const separated = a.position.x + aWidth + 40 <= b.position.x
+          || b.position.x + bWidth + 40 <= a.position.x
+          || a.position.y + aHeight + 40 <= b.position.y
+          || b.position.y + bHeight + 40 <= a.position.y;
+        assert.ok(separated, `${a.id} overlaps ${b.id}`);
+      }
+    }
   });
 });
