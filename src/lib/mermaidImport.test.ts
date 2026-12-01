@@ -1,10 +1,16 @@
 /// <reference types="node" />
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { extractMermaidDiagrams, assignImportedHierarchy } from './mermaidImport';
+import { extractMermaidDiagrams, assignImportedHierarchy, normalizeMermaidEntities } from './mermaidImport';
 import type { Node } from 'reactflow';
 
 describe('Mermaid Markdown import', () => {
+  test('normalizes numeric entities returned by the flowchart database', () => {
+    assert.equal(normalizeMermaidEntities('A &°34;quote&°34; &°38; &°91;box&°93; &°60;tag&°62;'), 'A &#34;quote&#34; &#38; &#91;box&#93; &#60;tag&#62;');
+  });
+  test('normalizes Mermaid API placeholders and raw numeric entities', () => {
+    assert.equal(normalizeMermaidEntities('ﬂ°°34¶ß ﬂ°amp¶ß #35;'), '&#34; &amp; &#35;');
+  });
   test('extracts multiple Mermaid diagrams from Markdown and ignores other code blocks', () => {
     assert.deepEqual(extractMermaidDiagrams('# Notes\n```js\nignored\n```\n```mermaid\nflowchart TD\nA --> B\n```\nText\n~~~mermaid\ngraph LR\nC --> D\n~~~'), ['flowchart TD\nA --> B', 'graph LR\nC --> D']);
   });

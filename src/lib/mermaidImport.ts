@@ -48,13 +48,22 @@ export function extractMermaidDiagrams(markdown: string): string[] {
   return diagrams;
 }
 
+export function normalizeMermaidEntities(text: string): string {
+  // The flowchart database and Mermaid API expose different placeholder forms.
+  return text.replace(/&°(\d+);/g, '&#$1;')
+    .replace(/ﬂ°°(\d+)¶ß/g, '&#$1;')
+    .replace(/ﬂ°([^¶]+)¶ß/g, '&$1;')
+    .replace(/(?<!&)#(\d+);/g, '&#$1;');
+}
+
 function decodeLabel(text: string): string {
-  // Mermaid replaces its #entity; syntax with internal placeholders while parsing.
-  const html = text.replace(/ﬂ°(\d+)¶ß/g, '&#$1;').replace(/ﬂ°([^¶]+)¶ß/g, '&$1;')
-    .replace(/#(\d+);/g, '&#$1;').replace(/<br\s*\/?\s*>/gi, '\n');
+  // Strip actual markup before decoding escaped characters so literal <tags>
+  // survive an export/import round trip, without ever rendering imported HTML.
   const template = document.createElement('template');
-  template.innerHTML = html;
-  return template.content.textContent ?? '';
+  template.innerHTML = text.replace(/<br\s*\/?\s*>/gi, '\n');
+  const decoder = document.createElement('textarea');
+  decoder.innerHTML = normalizeMermaidEntities(template.content.textContent ?? '');
+  return decoder.value;
 }
 
 function readColor(styles: string[]): string | undefined {
