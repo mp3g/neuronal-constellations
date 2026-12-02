@@ -15,6 +15,16 @@ describe('Mermaid Markdown export', () => {
     assert.equal(output, '```mermaid\nflowchart TD\n  n0[" "]\n  n1[" "]\n  n2[" "]\n  n3["  "]\n  n4["MAR"]\n```\n');
   });
 
+  test('exports finite canvas positions and dimensions as Mermaid comments', () => {
+    const output = graphToMermaidMarkdown([
+      { id: '1', position: { x: 120.5, y: -40 }, style: { width: 180, height: 90 }, data: { label: 'MAR' } },
+      { id: '2', position: { x: 0, y: 0 }, width: 150, height: 80, data: { label: 'AER' } },
+      { id: '3', position: { x: Number.NaN, y: 20 }, data: { label: 'Invalid' } },
+    ], []);
+
+    assert.equal(output, '```mermaid\nflowchart TD\n  %% @pos n0 120.5,-40 [180x90]\n  %% @pos n1 0,0 [150x80]\n  n0["MAR"]\n  n1["AER"]\n  n2["Invalid"]\n```\n');
+  });
+
   test('exports the initial graph as a fenced Mermaid definition', () => {
     const nodes = ['MAR', 'AER', 'TERRA'].map((label, index) => ({ id: String(index + 1), data: { label } }));
     const output = graphToMermaidMarkdown(nodes, [

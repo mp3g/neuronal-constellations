@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { extractMermaidDiagrams, assignImportedHierarchy, normalizeMermaidEntities, positionImportedNodes } from './mermaidImport';
+import { extractMermaidDiagrams, extractMermaidPositions, assignImportedHierarchy, normalizeMermaidEntities, positionImportedNodes } from './mermaidImport';
 import type { Node } from 'reactflow';
 
 describe('Mermaid Markdown import', () => {
@@ -24,6 +24,24 @@ describe('Mermaid Markdown import', () => {
   test('never treats nested fences inside an unrelated code block as diagrams', () => {
     assert.throws(() => extractMermaidDiagrams('````text\n```mermaid\ngraph TD\nA --> B\n```\n````'), /No Mermaid diagrams/);
   });
+  test('reads position and dimension comments without treating invalid metadata as coordinates', () => {
+    const positions = extractMermaidPositions([
+      'flowchart TD',
+      '  %% @pos n0 120.5,-40 [180x90]',
+      '  %% @pos n1 -2.5e2,0 [150x80]',
+      '  %% @pos n2 10,20',
+      '  %% @pos bad infinity,20',
+      '  %% @pos negative-size 10,20 [0x80]',
+      '  %% ordinary comments are ignored',
+    ].join('\n'));
+
+    assert.deepEqual(positions.get('n0'), { x: 120.5, y: -40, width: 180, height: 90 });
+    assert.deepEqual(positions.get('n1'), { x: -250, y: 0, width: 150, height: 80 });
+    assert.deepEqual(positions.get('n2'), { x: 10, y: 20 });
+    assert.equal(positions.has('bad'), false);
+    assert.equal(positions.has('negative-size'), false);
+  });
+
   test('sets source as parent and target as child', () => {
     const nodes: Node[] = ['A', 'B'].map((id) => ({ id, position: { x: 0, y: 0 }, data: { children: [] } }));
     assignImportedHierarchy(nodes, [{ id: 'ab', source: 'A', target: 'B' }]);
@@ -57,6 +75,36 @@ describe('Mermaid Markdown import', () => {
     const positioned = positionImportedNodes(nodes, { maxRowWidth: 400 });
     assert.deepEqual(positioned.map((node) => node.position), [{ x: 100, y: 100 }, { x: 290, y: 100 }, { x: 100, y: 240 }]);
   });
+  test('restores exact saved positions and sizes while placing unpositioned nodes without overlaps', () => {
+    const nodes: Node[] = [
+      { id: 'fixed', position: { x: 0, y: 0 }, data: {}, style: { width: 150, height: 80 } },
+      { id: 'free-a', position: { x: 0, y: 0 }, data: {}, style: { width: 150, height: 80 } },
+      { id: 'free-b', position: { x: 0, y: 0 }, data: {}, style: { width: 150, height: 80 } },
+    ];
+    const positioned = positionImportedNodes(nodes, {
+      startX: 100,
+      startY: 100,
+      maxRowWidth: 400,
+      gap: 40,
+      positions: new Map([['fixed', { x: 100, y: 100, width: 150, height: 80 }]]),
+    });
+
+    assert.deepEqual(positioned[0].position, { x: 100, y: 100 });
+    assert.deepEqual(positioned[1].position, { x: 290, y: 100 });
+    assert.deepEqual(positioned[2].position, { x: 100, y: 220 });
+    for (let left = 0; left < positioned.length; left++) {
+      for (let right = left + 1; right < positioned.length; right++) {
+        const a = positioned[left];
+        const b = positioned[right];
+        const separated = a.position.x + 150 + 40 <= b.position.x
+          || b.position.x + 150 + 40 <= a.position.x
+          || a.position.y + 80 + 40 <= b.position.y
+          || b.position.y + 80 + 40 <= a.position.y;
+        assert.ok(separated, `${a.id} overlaps ${b.id}`);
+      }
+    }
+  });
+
   test('keeps every node in a large import separated by the configured gap', () => {
     const nodes: Node[] = Array.from({ length: 60 }, (_, index) => ({
       id: String(index), position: { x: 0, y: 0 }, data: {},

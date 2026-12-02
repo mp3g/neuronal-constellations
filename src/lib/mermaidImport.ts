@@ -56,6 +56,42 @@ export function normalizeMermaidEntities(text: string): string {
     .replace(/(?<!&)#(\d+);/g, '&#$1;');
 }
 
+export interface MermaidPosition {
+  x: number;
+  y: number;
+  width?: number;
+  height?: number;
+}
+
+const NUMBER = '[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)(?:e[+-]?\\d+)?';
+const POSITION_COMMENT = new RegExp(
+  `^\\s*%%\\s*@pos\\s+(\\S+)\\s+(${NUMBER})\\s*,\\s*(${NUMBER})(?:\\s*\\[(${NUMBER})x(${NUMBER})\\])?\\s*$`,
+  'i',
+);
+
+/** Read optional canvas metadata; malformed or unrelated comments are ignored. */
+export function extractMermaidPositions(diagram: string): Map<string, MermaidPosition> {
+  const positions = new Map<string, MermaidPosition>();
+  for (const line of diagram.split(/\r?\n/)) {
+    const match = POSITION_COMMENT.exec(line);
+    if (!match) continue;
+    const [, id, rawX, rawY, rawWidth, rawHeight] = match;
+    const x = Number(rawX);
+    const y = Number(rawY);
+    const width = rawWidth === undefined ? undefined : Number(rawWidth);
+    const height = rawHeight === undefined ? undefined : Number(rawHeight);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+    if ((width !== undefined && (!Number.isFinite(width) || width <= 0))
+      || (height !== undefined && (!Number.isFinite(height) || height <= 0))) continue;
+    positions.set(id, {
+      x,
+      y,
+      ...(width !== undefined && height !== undefined ? { width, height } : {}),
+    });
+  }
+  return positions;
+}
+
 function decodeLabel(text: string): string {
   // Strip actual markup before decoding escaped characters so literal <tags>
   // survive an export/import round trip, without ever rendering imported HTML.
@@ -100,34 +136,72 @@ interface ImportedPlacementOptions {
   startY?: number;
   maxRowWidth?: number;
   gap?: number;
+  positions?: ReadonlyMap<string, MermaidPosition>;
 }
 
 function numericSize(value: number | string | null | undefined, fallback: number): number {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : fallback;
 }
 
-/** Give coordinate-less imports deterministic, non-overlapping starting positions. */
+interface PlacementRectangle {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+function overlaps(a: PlacementRectangle, b: PlacementRectangle, gap: number): boolean {
+  return a.x < b.x + b.width + gap && a.x + a.width + gap > b.x
+    && a.y < b.y + b.height + gap && a.y + a.height + gap > b.y;
+}
+
+/** Restore saved coordinates and give other nodes deterministic, collision-free positions. */
 export function positionImportedNodes(nodes: Node[], options: ImportedPlacementOptions = {}): Node[] {
-  const { startX = 100, startY = 100, maxRowWidth = 1000, gap = 40 } = options;
+  const { startX = 100, startY = 100, maxRowWidth = 1000, gap = 40, positions } = options;
+  const positioned = new Map<string, Node>();
+  const occupied: PlacementRectangle[] = [];
   let nextX = startX;
   let nextY = startY;
   let rowHeight = 0;
 
-  return nodes.map((node) => {
+  for (const node of nodes) {
+    const saved = positions?.get(node.id);
+    if (!saved) continue;
+    const width = numericSize(node.style?.width ?? node.width, 150);
+    const height = numericSize(node.style?.height ?? node.height, 80);
+    positioned.set(node.id, { ...node, position: { x: saved.x, y: saved.y } });
+    occupied.push({ x: saved.x, y: saved.y, width, height });
+  }
+
+  for (const node of nodes) {
+    if (positioned.has(node.id)) continue;
     const width = numericSize(node.style?.width ?? node.width, 150);
     const height = numericSize(node.style?.height ?? node.height, 80);
 
-    if (nextX > startX && nextX + width > startX + maxRowWidth) {
-      nextX = startX;
-      nextY += rowHeight + gap;
-      rowHeight = 0;
-    }
+    while (true) {
+      if (nextX > startX && nextX + width > startX + maxRowWidth) {
+        nextX = startX;
+        nextY += rowHeight + gap;
+        rowHeight = 0;
+      }
 
-    const positioned = { ...node, position: { x: nextX, y: nextY } };
-    nextX += width + gap;
-    rowHeight = Math.max(rowHeight, height);
-    return positioned;
-  });
+      const candidate = { x: nextX, y: nextY, width, height };
+      const collision = occupied.find((other) => overlaps(candidate, other, gap));
+      if (collision) {
+        nextX = collision.x + collision.width + gap;
+        rowHeight = Math.max(rowHeight, collision.height);
+        continue;
+      }
+
+      positioned.set(node.id, { ...node, position: { x: nextX, y: nextY } });
+      occupied.push(candidate);
+      nextX += width + gap;
+      rowHeight = Math.max(rowHeight, height);
+      break;
+    }
+  }
+
+  return nodes.map((node) => positioned.get(node.id) ?? node);
 }
 
 export async function markdownToGraph(markdown: string): Promise<{ nodes: Node[]; edges: Edge[]; diagramCount: number }> {
@@ -136,7 +210,9 @@ export async function markdownToGraph(markdown: string): Promise<{ nodes: Node[]
   mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', flowchart: { htmlLabels: false } });
   const nodes: Node[] = [];
   const edges: Edge[] = [];
+  const savedPositions = new Map<string, MermaidPosition>();
   for (const [index, block] of blocks.entries()) {
+    const blockPositions = extractMermaidPositions(block);
     let diagram;
     try {
       diagram = await mermaid.mermaidAPI.getDiagramFromText(block);
@@ -151,12 +227,15 @@ export async function markdownToGraph(markdown: string): Promise<{ nodes: Node[]
     const nodeId = (id: string) => `md${index}-${id}`;
     db.getVertices().forEach((vertex) => {
       const styles = [...(vertex.classes ?? []).flatMap((name) => classes.get(name)?.styles ?? []), ...(vertex.styles ?? [])];
+      const id = nodeId(vertex.id);
+      const saved = blockPositions.get(vertex.id);
+      if (saved) savedPositions.set(id, saved);
       nodes.push({
-        id: nodeId(vertex.id), type: 'custom',
-        // Mermaid supplies no coordinates; collision-free placement is applied after parsing.
+        id, type: 'custom',
+        // Standard Mermaid has no coordinates; optional comments restore them after parsing.
         position: { x: 0, y: 0 },
         data: { label: decodeLabel(vertex.text ?? vertex.id), color: readColor(styles), children: [], isExpanded: true },
-        style: { width: 150, height: 80 },
+        style: { width: saved?.width ?? 150, height: saved?.height ?? 80 },
       });
     });
     const ids = new Set(nodes.map((node) => node.id));
@@ -169,5 +248,5 @@ export async function markdownToGraph(markdown: string): Promise<{ nodes: Node[]
   }
   if (!nodes.length) throw new Error('The Mermaid diagrams contain no nodes.');
   assignImportedHierarchy(nodes, edges);
-  return { nodes: positionImportedNodes(nodes), edges, diagramCount: blocks.length };
+  return { nodes: positionImportedNodes(nodes, { positions: savedPositions }), edges, diagramCount: blocks.length };
 }
